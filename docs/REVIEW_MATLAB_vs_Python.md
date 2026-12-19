@@ -126,7 +126,101 @@ These are the most relevant for theory work.
 
 ## C. Examples and notebooks
 
-See section C2 below (added after the notebook comparison).
+MATLAB `examples/*.m` compared with `python/examples/*.ipynb`, cell by cell.
+The notebooks were run headless on a copy of the repo.
+
+### C0. Running the notebooks
+
+- With numpy ≥ 2.4 every notebook fails at its first estimator or PSF call
+  (E1). With numpy 2.2/2.3, ex1, 2, 2b, 2c, 2d, 3, 5, 5b, 6, 7, 8 and 10 run
+  through. Most print RuntimeWarnings when estimators diverge.
+- ex4 (grid search, 3×3×3×25 runs) and ex11 take longer than 25 min; their
+  first cells run.
+- All notebooks except 2c, 2d and 6 declare the kernel `expansion` in their
+  metadata. Headless `nbconvert` needs
+  `--ExecutePreprocessor.kernel_name=python3`.
+
+### C1. Python core bugs that the examples expose
+
+The examples confirm A1 (last localization dropped: per-channel means divide by
+999 for 1000 locs), A5 (zscan: ex2 "3D tophat" at z=+20 nm gives a −20 nm z
+bias, z is never localized), A8 (`k == 1`) and P11 (the PSF cache key mismatch
+recomputes the vectorial PSF on every `imagestack` call in ex2, 2b, 2c). New:
+
+| # | sev | where | finding | fix |
+|---|---|---|---|---|
+| C1 | L | `psf_vectorial.py` `setpinhole(lambda_nm, AU, …)` | `lambda_nm` is ignored. Calls like `setpinhole("AU", 1)` (ex2) pass `lambda_nm="AU"` and only work by accident. | keyword-only args |
+
+### C2. Notebook bugs (Python only)
+
+| # | sev | notebook | finding |
+|---|---|---|---|
+| C2 | M | ex11 `getmsd` | Lags run 0..maxd−1 (MATLAB 1..maxd). Lag 0 becomes 0 via `except ValueError`, so the MSD is shifted by one dt. D survives, but the offset `sqrt(fp[1])` is NaN. |
+| C3 | M | ex11 | 1-based ports: `filter[indlost:]=False` should be `[indlost+1:]`; `indlosta > locLimit-10` is off by one; the lost-track window `jump[indlost-lenwin+3:indlost+3]` is one localization early (MATLAB `indlost-lenwin+4:indlost+3`). `ax.set_title('laserpower')` targets the wrong axes. |
+| C4 | M | ex7 Gauss section | Runs `seq=["donut","estimatorGauss"]` (MATLAB `{"gauss",…}`): the Gauss estimator gets donut data. |
+| C5 | M | ex4 Eilers cell | `brightness = photonse[q]*((t_on+t_off)/t_on)` uses the leftover grid-loop `t_on/t_off` (0.1/0.1) instead of `t_one/t_offe`: brightness ×2 instead of ×1.1. Also magic factors (`100/411*100/41`). |
+| C6 | L | ex2b | `midp=int(np.ceil(n/2))` copies MATLAB's 1-based index: one slice past focus for odd n (use `n//2`). |
+| C7 | L | ex5, ex10 | ex5 `set_title("stepping")` lands on the previous axes. ex10 legend order does not match plot order; scale bar says "50 µm" instead of 50 nm. |
+| C8 | L | ex5b | `rmsec=rmse` aliases instead of copying. |
+| C9 | L | `python/examples/Imaging_2D.json` | `Mode.dim` was converted to 1 as if it were an index; it is the Abberior "2D" flag and should be 2. Nothing reads it. |
+
+### C3. Example bugs in both versions
+
+| # | finding |
+|---|---|
+| C10 | ex2 "Zero offset": sets `psf_vec.zerooffset`, but the sequence uses `psf_vec2` (`donut_misaligned`), so the offset has no effect. The output is identical to "misaligned phase plate". |
+| C11 | ex11 "better estimator": the estimator is edited and then `makepatterns()` rebuilds `sim.estimators` from the sequence, so the standard estimator runs again. In MATLAB, after `par(1)=[]` the arguments become `{L,false,probecenter}`, so `iter=probecenter`. |
+| C12 | `scan_fov` restores the fluorophore position only when `display=True`. |
+| C13 | ex5 vibrations: `sin(f*t)` with t in ms is an angular frequency but is labelled kHz. |
+
+### C4. MATLAB-only example bugs
+
+| # | finding |
+|---|---|
+| C14 | ex11: `savepath` is commented out, but `savefig/saveas([savepath filesep …])` remain, which calls the built-in `savepath` (writes `pathdef.m`). |
+| C15 | ex11 MSD check tests `isnan(msdfl)` (the accumulator) instead of `msdhf`. |
+| C16 | ex2d: `if ~exist("psf_vecpp","var") psf_vecph=PsfVectorial;` checks the wrong name; fails if ex2c ran first in the same workspace. |
+
+### C5. Parameter differences between MATLAB and Python examples
+
+These change the numbers, so MATLAB and Python figures are not directly
+comparable:
+
+- **ex1:** fluorophore `[10 5 0]` (M) vs `[10 0 0]` (P); `orbitpoints` 6 vs 4.
+- **ex2:** misaligned pinhole `AU=0.8, offset=[360,0]` (M) vs `AU=1, [150,0]`
+  (P); 3D-tophat fluorophore z = −20 (M) vs +20 (P).
+- **ex2b:** Python adds coma and oblique astigmatism; Python `scan_fov` drops
+  `maxlocs` (1000 instead of 5000 locs); Python writes PDFs to the cwd.
+- **ex3:** `Imaging_2D.json` (M) vs `Imaging_3D.json` (P). Summary filter: M
+  uses the last |headstart| iterations, P only `itr==max(itr)`. The Python
+  summary prints an sCRB of about 1.7e10 nm for the Abberior simulator (to
+  check).
+- **ex4:** laser power 30 (M) vs 100 (P). M's "std vs repetitions" loops over
+  three laser powers and plots std with CRB; P uses one and plots std/sCRB.
+  Python adds a t_on/t_off grid and an Eilers et al. 2018 comparison.
+- **ex5:** photon budget 100000/25000 (M) vs 25000/5000 (P) for
+  diffusion/stepping. Vibrations: M sets `beadradius=60e-9`, P does not;
+  amplitude 10 vs 5 nm; repetitions 1 vs 10.
+- **ex7:** plotted quantity bias (M) vs pos (P); background `brightness/50` vs
+  `/20`; P omits the "bg, conventional" curve.
+- **ex10:** imager D = 50 (M) vs 30 (P) µm²/s; toff scan 12 values 0.1–500 s
+  vs 9 values 0.5–200 s.
+- **ex11:** Python uses linear instead of nearest interpolation for `xfl/yfl`
+  (commented) and saves no figures.
+- **ex2c, ex2d, ex6, ex8:** match.
+- **Python only:** ex5b (trackable D range for a modified Tracking_2D, an
+  early version of ex11). **MATLAB only:** `test1_sampling_PSF.m` (PSF pixel
+  size vs accuracy; needs cwd=`MATLAB/` and `donut2nmpixelprofile.mat`).
+
+### C6. Settings and sequence files
+
+- `settings/PSFvectorial2D.json`, `settings/defaultestimators.json`: only
+  `dim [1,2]` → `[0,1]`, which is correct.
+- `default_microscope.yaml`: Python adds `addpar: {dr: 1e-8, dz: 1e-8}`,
+  equivalent to MATLAB's fallback to `opt.pixSize`.
+- `Imaging_3D.json`, `Tracking_2D.json`, `Tracking_3D.json` are identical.
+  The root `Tracking_2D.yaml` duplicates `Tracking_2D.json` with comments and
+  is not referenced.
 
 ## Suggested order of fixes (Python)
 
@@ -136,4 +230,6 @@ See section C2 below (added after the notebook comparison).
    (z handling), A5 (zscan), A22.
 3. Shared-logic bugs in both languages: B1 (NaN freeze), B2/B3 (units), B5,
    B6.
-4. The rest.
+4. Notebook fixes: C2–C5, C10, C11; restore the comparable parameters in C5
+   where the difference was not intended.
+5. The rest.
